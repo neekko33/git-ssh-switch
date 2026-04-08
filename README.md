@@ -36,7 +36,7 @@ gits add
 ### List all accounts
 
 ```shell
-gits list
+gits ls
 ```
 
 ### Test SSH connection
