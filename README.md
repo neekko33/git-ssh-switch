@@ -60,7 +60,7 @@ gits clone <repository> [<directory>]
 When adding an origin to an existing local repository, you can choose which user to use.The program will remove the existing remote origin (if it exists) and add a new one with the selected account's SSH Host. It also updates the local Git user information in the repository.
 
 ```shell
-gits remote <repository>
+gits origin <repository>
 ```
 
 ### Switch local git user
