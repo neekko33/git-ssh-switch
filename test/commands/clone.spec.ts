@@ -1,55 +1,36 @@
-describe('commands/clone', () => {
-  beforeEach(() => jest.resetAllMocks())
+import { execFileSync } from 'node:child_process'
+import cloneAction from '../../src/commands/clone'
+import { selectAccount, setLocalAccount } from '../../src/utils/account'
+import { work } from '../fixtures'
 
-  test('rejects invalid repo url', async () => {
-    jest.resetModules()
-    const mod = await import('../../src/commands/clone')
-    await expect(mod.default('https://x', undefined, [])).rejects.toThrow('Invalid repository SSH format')
-  })
+jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }))
+jest.mock('../../src/utils/account')
+const repo = 'git@github.com:me/repo.git'
+const remote = 'git@work.github.com:me/repo.git'
+const identity = ['--config', 'user.name=Work User', '--config', 'user.email=work@example.com']
 
-  test('spawns git clone with args and succeeds', async () => {
-    jest.resetModules()
-    jest.doMock('../../src/utils/account', () => ({
-      selectAccount: jest.fn(() => Promise.resolve({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })),
-      setLocalAccount: jest.fn(),
-    }))
-    const onHandlers: Record<string, Function> = {}
-    jest.doMock('child_process', () => ({
-      spawn: jest.fn(() => ({
-        on: (evt: string, cb: Function) => { onHandlers[evt] = cb },
-      })),
-    }))
+beforeEach(() => {
+  jest.clearAllMocks()
+  jest.mocked(selectAccount).mockResolvedValue(work)
+})
 
-    const { default: cloneAction } = await import('../../src/commands/clone')
-    const { spawn } = await import('child_process')
-    const { setLocalAccount } = await import('../../src/utils/account') as any
+test('rejects invalid URLs before prompting', async () => {
+  await expect(cloneAction('https://x', [])).rejects.toThrow('GitHub SSH URL')
+  expect(selectAccount).not.toHaveBeenCalled()
+})
 
-    await cloneAction('git@github.com:me/repo.git', 'dir', ['--depth', '1'])
-    // simulate close success
-    onHandlers['close']?.(0)
+test.each([
+  { args: [], dir: 'repo', gitArgs: [...identity, '--', remote] },
+  { args: ['--depth', '1'], dir: 'repo', gitArgs: ['--depth', '1', ...identity, '--', remote] },
+  { args: ['my dir', '-b', 'main'], dir: 'my dir', gitArgs: ['-b', 'main', ...identity, '--', remote, 'my dir'] },
+  { args: ['--bare'], dir: 'repo.git', gitArgs: ['--bare', ...identity, '--', remote] },
+])('forwards $args and configures $dir', async ({ args, gitArgs }) => {
+  await cloneAction(repo, args)
+  expect(execFileSync).toHaveBeenCalledWith('git', ['clone', ...gitArgs], { stdio: 'inherit' })
+})
 
-    const args = (spawn as any).mock.calls[0][1]
-    expect(args).toEqual(['clone', 'git@u.github.com:me/repo.git', 'dir', '--depth', '1'])
-    expect(setLocalAccount).toHaveBeenCalled()
-  })
-
-  test('throws on spawn error', async () => {
-    jest.resetModules()
-    jest.doMock('../../src/utils/account', () => ({
-      selectAccount: jest.fn(() => Promise.resolve({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })),
-      setLocalAccount: jest.fn(),
-    }))
-    const onHandlers: Record<string, Function> = {}
-    jest.doMock('child_process', () => ({
-      spawn: jest.fn(() => ({
-        on: (evt: string, cb: Function) => { onHandlers[evt] = cb },
-      })),
-    }))
-
-    const { default: cloneAction } = await import('../../src/commands/clone')
-
-    await cloneAction('git@github.com:me/repo.git', undefined, [])
-    expect(() => onHandlers['error']?.(new Error('spawn'))).toThrow(/Git clone failed/)
-    expect(() => onHandlers['close']?.(1)).toThrow(/Git clone process exited/)
-  })
+test('does not write user configuration when cloning fails', async () => {
+  jest.mocked(execFileSync).mockImplementationOnce(() => { throw new Error('clone failed') })
+  await expect(cloneAction(repo, [])).rejects.toThrow('clone failed')
+  expect(setLocalAccount).not.toHaveBeenCalled()
 })

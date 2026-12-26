@@ -1,72 +1,73 @@
+import { confirm, input } from '@inquirer/prompts'
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import addAction from '../../src/commands/add'
-import fs from 'fs-extra'
-import { input } from '@inquirer/prompts'
-import { parse, stringify } from 'ssh-config'
+import { readAccounts, saveAccounts } from '../../src/utils/config'
+import { personal, temporaryHome, work } from '../fixtures'
 
-jest.mock('fs-extra')
-jest.mock('@inquirer/prompts', () => ({ input: jest.fn() }))
-jest.mock('ssh-config', () => ({
-  __esModule: true,
-  default: {},
-  parse: jest.fn(),
-  stringify: jest.fn((c: any) => String(c)),
-}))
+jest.mock('@inquirer/prompts', () => ({ input: jest.fn(), confirm: jest.fn() }))
 
-describe('commands/add', () => {
-  beforeEach(() => jest.resetAllMocks())
+let files: ReturnType<typeof temporaryHome>
+beforeEach(() => {
+  jest.clearAllMocks()
+  files = temporaryHome()
+})
+afterEach(() => files.cleanup())
 
-  const answers = {
-    username: 'u',
-    email: 'u@x.com',
-    sshKey: '/k',
-    host: 'u.github.com',
-  }
+function answer(account = work, accept = true) {
+  jest.mocked(input)
+    .mockResolvedValueOnce(account.username)
+    .mockResolvedValueOnce(account.email)
+    .mockResolvedValueOnce(account.sshKey)
+    .mockResolvedValueOnce(account.host)
+  jest.mocked(confirm).mockResolvedValue(accept)
+}
 
-  function mockInputs(seq: string[]) {
-    let i = 0
-    ;(input as jest.Mock).mockImplementation(() => Promise.resolve(seq[i++]))
-  }
+test('cancelling leaves both files untouched', async () => {
+  answer(work, false)
+  await expect(addAction()).rejects.toThrow('cancelled')
+  expect(existsSync(files.config)).toBe(false)
+  expect(existsSync(files.ssh)).toBe(false)
+})
 
-  test('cancels when final confirm is n', async () => {
-    mockInputs(['u', 'u@x.com', '/k', 'u.github.com', 'n'])
-    await expect(addAction()).rejects.toThrow(/Operation cancelled by user/i)
-  })
+test('backs up the original and keeps its contents, including comments and global defaults', async () => {
+  const original = '# My settings\r\nServerAliveInterval 60\r\nHost example\r\n  User me'
+  files.writeSsh(original)
+  answer()
+  await addAction()
+  expect(await readAccounts()).toEqual([work])
+  const ssh = readFileSync(files.ssh, 'utf8')
+  expect(ssh).toContain('Host work.github.com\n  HostName ssh.github.com')
+  expect(ssh).toContain('IdentityFile "/keys/work key"')
+  expect(ssh).toContain('IdentitiesOnly yes\nHost *\n')
+  expect(ssh.endsWith(original)).toBe(true)
+  const dir = dirname(files.ssh)
+  const backup = readdirSync(dir).find(name => name.startsWith('config.backup-'))
+  expect(readFileSync(join(dir, backup!), 'utf8')).toBe(original)
+})
 
-  test('adds new account and writes files', async () => {
-    mockInputs(['u', 'u@x.com', '/k', 'u.github.com', 'y'])
-    ;(fs.readJSON as any).mockResolvedValue([])
-    ;(fs.readFile as any).mockResolvedValue('')
-    ;(parse as jest.Mock).mockReturnValue({
-      find: jest.fn(),
-      append: jest.fn(),
-      remove: jest.fn(),
-    })
-    ;(fs.writeJSON as any).mockResolvedValue(undefined)
-    ;(fs.writeFile as any).mockResolvedValue(undefined)
+test('replacing by username can change both alias and key without deleting another account', async () => {
+  await saveAccounts([], [work, personal])
+  const replacement = { ...work, host: 'office.github.com', sshKey: personal.sshKey }
+  answer(replacement)
+  await addAction()
+  expect(await readAccounts()).toEqual([personal, replacement])
+  expect(readFileSync(files.ssh, 'utf8')).not.toContain('Host work.github.com')
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ default: false }))
+})
 
-    await addAction()
+test('rejects alias collisions across accounts', async () => {
+  await saveAccounts([], [personal])
+  answer({ ...work, host: personal.host.toUpperCase() })
+  await expect(addAction()).rejects.toThrow('another account')
+  expect(await readAccounts()).toEqual([personal])
+})
 
-    expect(fs.writeJSON).toHaveBeenCalled()
-    expect(fs.writeFile).toHaveBeenCalled()
-  })
-
-  test('overwrites existing account and ssh host when user agrees', async () => {
-    mockInputs(['u', 'u@x.com', '/k', 'u.github.com', 'y', 'y', 'y'])
-    ;(fs.readJSON as any).mockResolvedValue([
-      { username: 'u', email: 'old@x.com', sshKey: '/k', host: 'u.github.com' },
-    ])
-    const cfg = {
-      find: jest.fn(() => ({})),
-      append: jest.fn(),
-      remove: jest.fn(),
-    }
-    ;(fs.readFile as any).mockResolvedValue('something')
-    ;(parse as jest.Mock).mockReturnValue(cfg)
-    ;(fs.writeJSON as any).mockResolvedValue(undefined)
-    ;(fs.writeFile as any).mockResolvedValue(undefined)
-
-    await addAction()
-
-    expect(cfg.remove).toHaveBeenCalledWith({ Host: 'u.github.com' })
-  })
+test('does not overwrite an existing manual alias', async () => {
+  const original = 'HOST = home "WORK.github.com" # custom\n  User other\n'
+  files.writeSsh(original)
+  answer()
+  await expect(addAction()).rejects.toThrow('already exists')
+  expect(readFileSync(files.ssh, 'utf8')).toBe(original)
+  expect(existsSync(files.config)).toBe(false)
 })

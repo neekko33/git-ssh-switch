@@ -1,44 +1,19 @@
-import chalk from 'chalk'
-import path from 'path'
-import { spawn } from 'child_process'
-import { isInvalidRepoUrl } from '../utils/validate'
-import { selectAccount, setLocalAccount } from '../utils/account'
+import { execFileSync } from 'node:child_process'
+import { blueBright } from 'yoctocolors-cjs'
+import { selectRemote } from '../utils/git'
 
-export default async function cloneAction(repository: string, directory: string | undefined, otherArgs: string[]) {
-  if (isInvalidRepoUrl(repository)) {
-    throw new Error('Error: Invalid repository SSH format.')
-  }
+export default async function cloneAction(repository: string, args: string[]) {
+  const { account, url } = await selectRemote(repository)
+  const [first, ...rest] = args
+  const directory = first && !first.startsWith('-') ? first : undefined
+  const options = directory ? rest : args
+  console.log(blueBright(`Cloning ${url} using account ${account.username}...`))
 
-  const selectedAccount = await selectAccount()
-
-  const sshUrl = repository.replace(/git@github\.com/, `git@${selectedAccount.host}`)
-
-  const args = ['clone', sshUrl]
-
-  if (directory) {
-    args.push(directory)
-  }
-
-  if (otherArgs.length > 0) {
-    args.push(...otherArgs)
-  }
-
-  console.log(chalk.blueBright(`Cloning ${sshUrl} using account ${selectedAccount.username}...`))
-
-  const git = spawn('git', args, { stdio: 'inherit' })
-
-  git.on('error', () => {
-    throw new Error('Git clone failed. Please check the repository URL and your SSH configuration.')
-  })
-
-  git.on('close', code => {
-    if (code === 0) {
-      console.log(chalk.greenBright('Repository cloned successfully.'))
-      // change the user.name and user.email for the cloned repo
-      const repoDir = directory ?? path.basename(repository, '.git')
-      setLocalAccount(selectedAccount, repoDir)
-    } else {
-      throw new Error(`Git clone process exited with code ${code ?? 1}.`)
-    }
-  })
+  // Let Git write the local identity so we never have to guess the destination.
+  execFileSync('git', [
+    'clone', ...options,
+    '--config', `user.name=${account.username}`,
+    '--config', `user.email=${account.email}`,
+    '--', url, ...(directory ? [directory] : []),
+  ], { stdio: 'inherit' })
 }

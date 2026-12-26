@@ -1,44 +1,38 @@
+import { execFileSync } from 'node:child_process'
 import originAction from '../../src/commands/origin'
-import fs from 'fs-extra'
-import { execSync } from 'child_process'
 import { selectAccount, setLocalAccount } from '../../src/utils/account'
+import { work } from '../fixtures'
 
-jest.mock('fs-extra')
-jest.mock('child_process', () => ({ execSync: jest.fn() }))
-jest.mock('../../src/utils/account', () => ({
-  selectAccount: jest.fn(),
-  setLocalAccount: jest.fn(),
-}))
+jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }))
+jest.mock('../../src/utils/account')
+const repo = 'git@github.com:me/repo.git'
 
-describe('commands/origin', () => {
-  beforeEach(() => jest.resetAllMocks())
+beforeEach(() => {
+  jest.clearAllMocks()
+  jest.mocked(selectAccount).mockResolvedValue(work)
+  jest.mocked(execFileSync).mockReturnValue('')
+})
 
-  test('rejects invalid repository url', async () => {
-    await expect(originAction('https://x')).rejects.toThrow('Invalid repository URL')
+test('rejects invalid URLs before making changes', async () => {
+  await expect(originAction('https://x')).rejects.toThrow('GitHub SSH URL')
+  expect(selectAccount).not.toHaveBeenCalled()
+})
+
+test.each([['upstream\n', 'add'], ['upstream\norigin\n', 'set-url']])(
+  'uses git remote %s -> %s', async (remotes, operation) => {
+    jest.mocked(execFileSync).mockReturnValueOnce(remotes)
+    await originAction(repo)
+    expect(execFileSync).toHaveBeenLastCalledWith(
+      'git', ['remote', operation, 'origin', 'git@work.github.com:me/repo.git'], { stdio: 'inherit' }
+    )
+    expect(setLocalAccount).toHaveBeenCalledWith(work, process.cwd())
+  }
+)
+
+test('does not change identity after a failed remote update', async () => {
+  jest.mocked(execFileSync).mockReturnValueOnce('origin').mockImplementationOnce(() => {
+    throw new Error('update failed')
   })
-
-  test('throws when no .git dir', async () => {
-    ;(fs.existsSync as any).mockReturnValue(false)
-    ;(selectAccount as jest.Mock).mockResolvedValue({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })
-    await expect(originAction('git@github.com:me/repo.git')).rejects.toThrow('No .git directory found')
-  })
-
-  test('sets origin and local account', async () => {
-    ;(fs.existsSync as any).mockReturnValue(true)
-    ;(selectAccount as jest.Mock).mockResolvedValue({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })
-    ;(execSync as jest.Mock).mockImplementation(() => {})
-    await originAction('git@github.com:me/repo.git')
-    expect(execSync).toHaveBeenCalledWith('git remote remove origin', { stdio: 'ignore' })
-    expect(execSync).toHaveBeenCalledWith('git remote add origin git@u.github.com:me/repo.git', { stdio: 'inherit' })
-    expect(setLocalAccount).toHaveBeenCalled()
-  })
-
-  test('throws when git remote add fails', async () => {
-    ;(fs.existsSync as any).mockReturnValue(true)
-    ;(selectAccount as jest.Mock).mockResolvedValue({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })
-    ;(execSync as jest.Mock)
-      .mockImplementationOnce(() => {}) // remove
-      .mockImplementationOnce(() => { throw new Error('fail') }) // add
-    await expect(originAction('git@github.com:me/repo.git')).rejects.toThrow('Failed to add remote origin')
-  })
+  await expect(originAction(repo)).rejects.toThrow('update failed')
+  expect(setLocalAccount).not.toHaveBeenCalled()
 })

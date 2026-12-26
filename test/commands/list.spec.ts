@@ -1,24 +1,19 @@
+import { existsSync } from 'node:fs'
 import listAction from '../../src/commands/list'
-import fs from 'fs-extra'
+import { temporaryHome, work } from '../fixtures'
 
-jest.mock('fs-extra')
-
-describe('commands/list', () => {
-  beforeEach(() => jest.resetAllMocks())
-
-  test('prints no account message when empty', async () => {
-    ;(fs.readJSON as any).mockResolvedValue([])
+test('listing accounts never initializes the config or changes SSH settings', async () => {
+  const files = temporaryHome()
+  try {
     await listAction()
-    expect((console.log as any).mock.calls.join('\n')).toMatch(/No Git accounts found/)
-  })
-
-  test('prints count and account info', async () => {
-    ;(fs.readJSON as any).mockResolvedValue([
-      { username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' },
-    ])
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('No Git accounts'))
+    expect(existsSync(files.config)).toBe(false)
+    files.writeAccounts([work])
     await listAction()
-    const output = (console.log as any).mock.calls.flat().join('\n')
-    expect(output).toMatch(/Found 1 Git account/)
-    expect(output).toMatch(/Username:/)
-  })
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('Found 1 Git account'))
+    expect(jest.mocked(console.log).mock.calls.flat().join(' ')).toContain(work.email)
+    expect(existsSync(files.ssh)).toBe(false)
+  } finally {
+    files.cleanup()
+  }
 })

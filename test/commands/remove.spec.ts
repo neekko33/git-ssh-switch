@@ -1,44 +1,30 @@
+import { confirm, select } from '@inquirer/prompts'
+import { readFileSync } from 'node:fs'
 import removeAction from '../../src/commands/remove'
-import fs from 'fs-extra'
-import { selectAccount } from '../../src/utils/account'
-import { input } from '@inquirer/prompts'
-import { parse, stringify } from 'ssh-config'
+import { readAccounts, saveAccounts } from '../../src/utils/config'
+import { work, personal, temporaryHome } from '../fixtures'
 
-jest.mock('fs-extra')
-jest.mock('../../src/utils/account', () => ({ selectAccount: jest.fn() }))
-jest.mock('@inquirer/prompts', () => ({ input: jest.fn() }))
-jest.mock('ssh-config', () => ({
-  __esModule: true,
-  parse: jest.fn(),
-  stringify: jest.fn((c: any) => String(c)),
-}))
+jest.mock('@inquirer/prompts', () => ({ confirm: jest.fn(), select: jest.fn() }))
+let files: ReturnType<typeof temporaryHome>
 
-describe('commands/remove', () => {
-  beforeEach(() => jest.resetAllMocks())
+beforeEach(async () => {
+  files = temporaryHome()
+  await saveAccounts([], [work, personal])
+  jest.mocked(select).mockResolvedValue(0)
+})
+afterEach(() => files.cleanup())
 
-  test('cancels when confirm is n', async () => {
-    ;(selectAccount as jest.Mock).mockResolvedValue({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })
-    ;(input as jest.Mock).mockResolvedValue('n')
-  await expect(removeAction()).rejects.toThrow(/Operation cancelled by user\.?/)
-  })
+test('cancelling leaves the account intact', async () => {
+  jest.mocked(confirm).mockResolvedValue(false)
+  await expect(removeAction()).rejects.toThrow('cancelled')
+  expect(await readAccounts()).toEqual([work, personal])
+})
 
-  test('removes account and updates files', async () => {
-    ;(selectAccount as jest.Mock).mockResolvedValue({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })
-    ;(input as jest.Mock).mockResolvedValue('y')
-    ;(fs.readJSON as any).mockResolvedValue([
-      { username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' },
-      { username: 'v', email: 'e2', sshKey: 'k2', host: 'v.github.com' },
-    ])
-    const config = { remove: jest.fn() }
-    ;(fs.readFile as any).mockResolvedValue('cfg')
-    ;(parse as jest.Mock).mockReturnValue(config)
-    ;(fs.writeJSON as any).mockResolvedValue(undefined)
-    ;(fs.writeFile as any).mockResolvedValue(undefined)
-
-    await removeAction()
-
-    expect(config.remove).toHaveBeenCalledWith({ Host: 'u.github.com' })
-    expect(fs.writeJSON).toHaveBeenCalled()
-    expect(fs.writeFile).toHaveBeenCalled()
-  })
+test('removes only the selected account and its alias', async () => {
+  jest.mocked(confirm).mockResolvedValue(true)
+  await removeAction()
+  expect(await readAccounts()).toEqual([personal])
+  const ssh = readFileSync(files.ssh, 'utf8')
+  expect(ssh).not.toContain(work.host)
+  expect(ssh).toContain(personal.host)
 })

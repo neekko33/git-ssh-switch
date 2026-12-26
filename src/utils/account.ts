@@ -1,56 +1,36 @@
-import chalk from 'chalk'
-import type { GitAccount } from '../types'
-import fs from 'fs-extra'
-import { GSS_CONFIG_PATH } from './preCheck'
 import { select } from '@inquirer/prompts'
-import { execSync } from 'child_process'
+import { execFileSync } from 'node:child_process'
+import { cyanBright, greenBright, yellowBright } from 'yoctocolors-cjs'
+import type { GitAccount } from '../types'
+import { readAccounts } from './config'
 
 export function printAccountInfo(account: GitAccount) {
-  Object.entries(account).forEach(([key, value]) => {
-    console.log(
-      chalk.yellowBright(`${key.charAt(0).toUpperCase() + key.slice(1)}: `),
-      chalk.cyanBright(value)
-    )
-  })
+  for (const [key, value] of Object.entries(account)) {
+    console.log(yellowBright(`${key.charAt(0).toUpperCase() + key.slice(1)}:`), cyanBright(value))
+  }
   console.log('')
 }
 
-export async function selectAccount(): Promise<GitAccount> {
-  const accounts: GitAccount[] = await fs.readJSON(GSS_CONFIG_PATH).catch(() => [])
-  if (accounts.length === 0) {
-    throw new Error('No Git accounts found. Please add an account first.')
+export async function selectAccount(accounts?: GitAccount[]): Promise<GitAccount> {
+  const choices = accounts ?? await readAccounts()
+  if (!choices.length) {
+    throw new Error('No Git accounts found. Run "gits add" first.')
   }
-
-  const answer = await select({
+  const index = await select<number>({
     message: 'Select a Git account:',
-    choices: accounts.map(account => {
-      return {
-        name: account.username,
-        value: account.username
-      }
-    })
+    choices: choices.map((account, index) => ({
+      name: `${account.username} (${account.host})`,
+      value: index,
+    })),
   })
-
-  const selectedAccount = accounts.find(account => account.username === answer)
-
-  if (!selectedAccount) {
-    throw new Error('Selected account not found.')
-  }
-
-  return selectedAccount
-
+  const account = choices[index]
+  if (!account) throw new Error('Selected account not found.')
+  return account
 }
 
-export function setLocalAccount(selectedAccount: GitAccount, path: string): void {
-  const username = selectedAccount.username
-  const email = selectedAccount.email
-
-  try {
-    execSync(`git config user.name "${username}"`, { cwd: path, stdio: 'inherit' })
-    execSync(`git config user.email "${email}"`, { cwd: path, stdio: 'inherit' })
-    console.log(chalk.greenBright(`Set user.name to "${username}" and user.email to "${email}" in ${path}`))
-  } catch {
-    throw new Error(`Failed to set git config in ${path}`)
-  }
-
+export function setLocalAccount({ username, email }: GitAccount, cwd: string) {
+  const options = { cwd, stdio: 'inherit' } as const
+  execFileSync('git', ['config', '--local', 'user.name', username], options)
+  execFileSync('git', ['config', '--local', 'user.email', email], options)
+  console.log(greenBright(`Set Git identity to ${username} <${email}> in ${cwd}.`))
 }

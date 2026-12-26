@@ -1,10 +1,11 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "module": "commonjs",
+    "rootDir": ".",
     "types": ["node", "jest"],
-    "outDir": "./.tsbuild-jest",
-    "sourceMap": true
+    "isolatedModules": true,
+    "outDir": "./.tsbuild-jest"
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  "exclude": ["node_modules", "dist"]
 }

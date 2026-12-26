@@ -1,58 +1,36 @@
-import chalk from 'chalk'
+import { select } from '@inquirer/prompts'
+import { execFileSync } from 'node:child_process'
 import { printAccountInfo, selectAccount, setLocalAccount } from '../../src/utils/account'
-import fs from 'fs-extra'
-import { select as inquirerSelect } from '@inquirer/prompts'
-import { execSync } from 'child_process'
-import { GSS_CONFIG_PATH } from '../../src/utils/preCheck'
-import type { GitAccount } from '../../src/types'
+import { work, personal } from '../fixtures'
 
-jest.mock('fs-extra')
 jest.mock('@inquirer/prompts', () => ({ select: jest.fn() }))
-jest.mock('child_process', () => ({ execSync: jest.fn() }))
+jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }))
 
-const mockAccounts: GitAccount[] = [
-  { username: 'u1', email: 'u1@x.com', sshKey: '/k1', host: 'u1.github.com' },
-  { username: 'u2', email: 'u2@x.com', sshKey: '/k2', host: 'u2.github.com' },
-]
+test('prints account information', () => {
+  printAccountInfo(work)
+  expect(jest.mocked(console.log).mock.calls.flat().join(' ')).toContain(work.username)
+})
 
-describe('utils/account', () => {
-  beforeEach(() => {
-    jest.resetAllMocks()
-  })
+test('returns the selected account even for duplicate usernames', async () => {
+  jest.mocked(select).mockResolvedValue(1)
+  expect(await selectAccount([{ ...work, username: personal.username }, personal])).toBe(personal)
+})
 
-  test('printAccountInfo prints formatted lines', () => {
-    printAccountInfo(mockAccounts[0])
-    // ensure it printed some lines; chalk is mocked via moduleNameMapper
-    expect((console.log as any).mock.calls.length).toBeGreaterThan(0)
-  })
+test('fails when there is no valid selection', async () => {
+  await expect(selectAccount([])).rejects.toThrow(/No Git accounts found/)
+  jest.mocked(select).mockResolvedValue(2)
+  await expect(selectAccount([work])).rejects.toThrow('Selected account not found')
+})
 
-  test('selectAccount returns selected', async () => {
-    ;(fs.readJSON as any).mockResolvedValue(mockAccounts)
-    ;(inquirerSelect as jest.Mock).mockResolvedValue('u2')
-    const acc = await selectAccount()
-    expect(acc.username).toBe('u2')
-  })
+test('passes names literally and restricts Git updates to the repository', () => {
+  const username = 'Dev "Tools" $USER'
+  setLocalAccount({ ...work, username }, '/repo dir')
+  const options = { cwd: '/repo dir', stdio: 'inherit' }
+  expect(execFileSync).toHaveBeenCalledWith('git', ['config', '--local', 'user.name', username], options)
+  expect(execFileSync).toHaveBeenCalledWith('git', ['config', '--local', 'user.email', work.email], options)
+})
 
-  test('selectAccount throws when none', async () => {
-    ;(fs.readJSON as any).mockResolvedValue([])
-    await expect(selectAccount()).rejects.toThrow(/No Git accounts found/i)
-  })
-
-  test('selectAccount throws when missing selection', async () => {
-    ;(fs.readJSON as any).mockResolvedValue(mockAccounts)
-    ;(inquirerSelect as jest.Mock).mockResolvedValue('unknown')
-    await expect(selectAccount()).rejects.toThrow(/Selected account not found/i)
-  })
-
-  test('setLocalAccount sets git config', () => {
-    ;(execSync as jest.Mock).mockImplementation(() => {})
-    setLocalAccount(mockAccounts[0], '/repo')
-    expect(execSync).toHaveBeenCalledWith('git config user.name "u1"', { cwd: '/repo', stdio: 'inherit' })
-    expect(execSync).toHaveBeenCalledWith('git config user.email "u1@x.com"', { cwd: '/repo', stdio: 'inherit' })
-  })
-
-  test('setLocalAccount throws on failure', () => {
-    ;(execSync as jest.Mock).mockImplementationOnce(() => { throw new Error('fail') })
-    expect(() => setLocalAccount(mockAccounts[0], '/repo')).toThrow(/Failed to set git config in \/repo/)
-  })
+test('propagates git errors', () => {
+  jest.mocked(execFileSync).mockImplementationOnce(() => { throw new Error('failed') })
+  expect(() => setLocalAccount(work, '/repo')).toThrow('failed')
 })

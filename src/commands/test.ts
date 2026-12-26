@@ -1,24 +1,21 @@
-import { GSS_CONFIG_PATH } from '../utils/preCheck'
-import fs from 'fs-extra'
-import chalk from 'chalk'
-import type { GitAccount } from '../types'
-import { execSync } from 'child_process'
+import { spawnSync } from 'node:child_process'
+import { blueBright, yellowBright } from 'yoctocolors-cjs'
+import { readAccounts } from '../utils/config'
 
 export default async function testAction() {
-  const accounts: GitAccount[] = await fs
-    .readJSON(GSS_CONFIG_PATH)
-    .catch(() => [])
-  if (accounts.length === 0) {
-    console.log(chalk.yellowBright('No Git accounts found.'))
+  const accounts = await readAccounts()
+  if (!accounts.length) {
+    console.log(yellowBright('No Git accounts found.'))
     return
   }
 
-  accounts.forEach(account => {
-    console.log(
-      chalk.blueBright(`\nTesting connection for account: ${account.username}`)
-    )
-    try {
-      execSync(`ssh -T ${account.host}`, { stdio: 'inherit' })
-    } catch {}
-  })
+  const failed: string[] = []
+  for (const { username, host } of accounts) {
+    console.log(blueBright(`\nTesting connection for account: ${username}`))
+    const result = spawnSync('ssh', ['-T', host], { stdio: 'inherit' })
+    if (result.error) throw result.error
+    // GitHub denies interactive shells and returns 1 after authenticating.
+    if (result.status !== 0 && result.status !== 1) failed.push(host)
+  }
+  if (failed.length) throw new Error(`SSH connection failed for: ${failed.join(', ')}.`)
 }

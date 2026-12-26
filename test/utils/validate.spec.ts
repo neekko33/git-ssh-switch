@@ -1,78 +1,45 @@
-import { isInvalidText, isInvalidEmail, isInvalidFilePath, isInvalidHostName, isInvalidRepoUrl } from '../../src/utils/validate'
-import fs from 'fs'
-import os from 'os'
+import {
+  isInvalidText, isInvalidEmail, isInvalidFilePath, isInvalidHostName, isInvalidRepoUrl,
+} from '../../src/utils/validate'
+import { temporaryHome } from '../fixtures'
 
-jest.mock('fs')
+test('rejects empty or multiline names but accepts spaces', () => {
+  for (const name of [null, '', ' ', 'a\nb']) expect(isInvalidText(name)).toBe(true)
+  expect(isInvalidText('First Last')).toBe(false)
+})
 
-describe('utils/validate', () => {
-  describe('isInvalidText', () => {
-    it('returns true for null/empty/whitespace', () => {
-      expect(isInvalidText(null)).toBe(true)
-      expect(isInvalidText('')).toBe(true)
-      expect(isInvalidText('   ')).toBe(true)
-    })
+test('validates required email addresses', () => {
+  for (const email of [null, '', ' ', 'a@b', 'no-at.com', 'a b@x.com']) {
+    expect(isInvalidEmail(email)).toBe(true)
+  }
+  expect(isInvalidEmail('a+b@x.com')).toBe(false)
+})
 
-    it('returns false for non-empty', () => {
-      expect(isInvalidText('abc')).toBe(false)
-    })
-  })
+test('expands ~ and requires a regular file', () => {
+  const files = temporaryHome()
+  try {
+    files.writeSsh('')
+    expect(isInvalidFilePath('~/.ssh/config')).toBe(false)
+    for (const file of [null, '', ' ', '~/.ssh', '~/missing', 'a\nb']) {
+      expect(isInvalidFilePath(file)).toBe(true)
+    }
+  } finally {
+    files.cleanup()
+  }
+})
 
-  describe('isInvalidEmail', () => {
-    it('returns false when empty (delegates to text validity)', () => {
-      expect(isInvalidEmail(null)).toBe(false)
-      expect(isInvalidEmail('')).toBe(false)
-      expect(isInvalidEmail('   ')).toBe(false)
-    })
+test('requires a valid .github.com alias', () => {
+  for (const host of [null, '', 'github.com', 'myhost', 'x .github.com', 'x..github.com',
+    '-x.github.com', 'x-.github.com', 'x;bad.github.com', 'x\ny.github.com']) {
+    expect(isInvalidHostName(host)).toBe(true)
+  }
+  expect(isInvalidHostName('work-1.github.com')).toBe(false)
+})
 
-    it('validates email format', () => {
-      expect(isInvalidEmail('a@b.com')).toBe(false)
-      expect(isInvalidEmail('invalid@b')).toBe(true)
-      expect(isInvalidEmail('no-at.com')).toBe(true)
-    })
-  })
-
-  describe('isInvalidFilePath', () => {
-    const existsSync = jest.spyOn(fs, 'existsSync')
-    const homedir = jest.spyOn(os, 'homedir')
-
-    beforeEach(() => {
-      existsSync.mockReset()
-      homedir.mockReturnValue('/home/user')
-    })
-
-    it('returns true for empty', () => {
-      expect(isInvalidFilePath(null)).toBe(true)
-      expect(isInvalidFilePath('')).toBe(true)
-      expect(isInvalidFilePath('   ')).toBe(true)
-    })
-
-    it('expands ~ and checks existence', () => {
-      existsSync.mockReturnValueOnce(true)
-      expect(isInvalidFilePath('~/file')).toBe(false)
-      expect(existsSync).toHaveBeenCalledWith('/home/user/file')
-    })
-
-    it('returns true when not exists', () => {
-      existsSync.mockReturnValueOnce(false)
-      expect(isInvalidFilePath('/not/exist')).toBe(true)
-    })
-  })
-
-  describe('isInvalidHostName', () => {
-    it('requires .github.com suffix', () => {
-      expect(isInvalidHostName(null)).toBe(true)
-      expect(isInvalidHostName('')).toBe(true)
-      expect(isInvalidHostName('myhost')).toBe(true)
-      expect(isInvalidHostName('user.github.com')).toBe(false)
-    })
-  })
-
-  describe('isInvalidRepoUrl', () => {
-    it('validates git ssh url', () => {
-      expect(isInvalidRepoUrl(null)).toBe(true)
-      expect(isInvalidRepoUrl('git@github.com:user/repo.git')).toBe(false)
-      expect(isInvalidRepoUrl('https://github.com/user/repo.git')).toBe(true)
-      expect(isInvalidRepoUrl('git@host:user/repo')).toBe(true)
-    })
-  })
+test('only accepts GitHub SSH URLs that can be rewritten', () => {
+  for (const url of [null, '', 'https://github.com/user/repo.git', 'git@host:user/repo.git',
+    'git@github.com:user/repo', 'git@github.com:a/b/c.git', 'git@github.com:x/y z.git']) {
+    expect(isInvalidRepoUrl(url)).toBe(true)
+  }
+  expect(isInvalidRepoUrl('git@github.com:org-1/repo.name.git')).toBe(false)
 })

@@ -1,10 +1,7 @@
-import { selectAccount, setLocalAccount } from "../utils/account"
-import fs from "fs-extra"
+import { selectAccount, setLocalAccount } from '../utils/account'
+import { gitOutput } from '../utils/git'
 
 export default async function localAction() {
-  if (!fs.existsSync('.git')) {
-    throw new Error('This directory is not a Git repository.')
-  }
-  const selectedAccount = await selectAccount()
-  setLocalAccount(selectedAccount, process.cwd())
+  gitOutput('rev-parse', '--git-dir')
+  setLocalAccount(await selectAccount(), process.cwd())
 }

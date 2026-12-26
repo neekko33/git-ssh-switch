@@ -1,28 +1,33 @@
-import fs from 'fs'
-import os from 'os'
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
 
-export function isInvalidText(text: string | null): boolean {
-  return !text || text.trim().length === 0
+export function isInvalidText(text: unknown): boolean {
+  return typeof text !== 'string' || !text.trim() || /[\0\r\n]/.test(text)
 }
 
-export function isInvalidEmail(email: string | null): boolean {
-  if (isInvalidText(email)) return false
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-  return !emailRegex.test(email as string)
+export function isInvalidEmail(email: unknown): boolean {
+  return typeof email !== 'string' || !/^[^\s@\0]+@[^\s@\0]+\.[^\s@\0]+$/.test(email)
 }
 
-export function isInvalidFilePath(filePath: string | null): boolean {
-  if (isInvalidText(filePath)) return true
-  const path = filePath?.replace(/^~(?=$|\/|\\)/, os.homedir()) as string
-  return !fs.existsSync(path)
+export function resolveKeyPath(file: string): string {
+  return resolve(file.replace(/^~(?=$|[/\\])/, () => homedir()))
 }
 
-export function isInvalidHostName(hostname: string | null): boolean {
-  if (isInvalidText(hostname)) return true
-  return hostname?.trim().endsWith('.github.com') === false
+export function isInvalidFilePath(file: string | null): boolean {
+  if (!file || isInvalidText(file)) return true
+  try {
+    return !statSync(resolveKeyPath(file)).isFile()
+  } catch {
+    return true
+  }
+}
+
+export function isInvalidHostName(host: unknown): boolean {
+  return typeof host !== 'string' || host.length > 253 ||
+    !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+github\.com$/i.test(host)
 }
 
 export function isInvalidRepoUrl(url: string | null): boolean {
-  if (isInvalidText(url)) return true
-  return !/^git@.+:.+\/.+\.git$/.test(url as string)
+  return !url || !/^git@github\.com:[\w.-]+\/[\w.-]+\.git$/.test(url)
 }

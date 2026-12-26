@@ -1,25 +1,19 @@
 import localAction from '../../src/commands/local'
-import fs from 'fs-extra'
 import { selectAccount, setLocalAccount } from '../../src/utils/account'
+import { gitOutput } from '../../src/utils/git'
+import { work } from '../fixtures'
 
-jest.mock('fs-extra')
-jest.mock('../../src/utils/account', () => ({
-  selectAccount: jest.fn(),
-  setLocalAccount: jest.fn(),
-}))
+jest.mock('../../src/utils/account')
+jest.mock('../../src/utils/git')
 
-describe('commands/local', () => {
-  beforeEach(() => jest.resetAllMocks())
+test('checks the repository before asking for an account', async () => {
+  jest.mocked(gitOutput).mockImplementationOnce(() => { throw new Error('not a repository') })
+  await expect(localAction()).rejects.toThrow('not a repository')
+  expect(selectAccount).not.toHaveBeenCalled()
+})
 
-  test('throws when not a git repo', async () => {
-    ;(fs.existsSync as any).mockReturnValue(false)
-  await expect(localAction()).rejects.toThrow(/This directory is not a Git repository\.?/)
-  })
-
-  test('sets local account when .git exists', async () => {
-    ;(fs.existsSync as any).mockReturnValue(true)
-    ;(selectAccount as jest.Mock).mockResolvedValue({ username: 'u', email: 'e', sshKey: 'k', host: 'u.github.com' })
-    await localAction()
-    expect(setLocalAccount).toHaveBeenCalled()
-  })
+test('sets the selected account in the current repository', async () => {
+  jest.mocked(selectAccount).mockResolvedValue(work)
+  await localAction()
+  expect(setLocalAccount).toHaveBeenCalledWith(work, process.cwd())
 })
